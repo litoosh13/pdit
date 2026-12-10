@@ -64,6 +64,12 @@ pub enum Action {
     FitImage,
     RemoveBackground,
     DeleteImage,
+    /// Copy the object under the pointer (D-089).
+    Copy,
+    /// Paste the copy at the pointer (D-089).
+    Paste,
+    /// Delete a text box or shape (D-089 menus).
+    DeleteObject,
     EditText,
     AddText,
     SelectImage,
@@ -125,6 +131,9 @@ impl Action {
             Action::FitImage => "Fit to page",
             Action::RemoveBackground => "Remove background",
             Action::DeleteImage => "Delete image",
+            Action::Copy => "Copy",
+            Action::Paste => "Paste",
+            Action::DeleteObject => "Delete",
             Action::EditText => "Edit text",
             Action::AddText => "Add text",
             Action::SelectImage => "Select image",
@@ -181,7 +190,10 @@ impl Action {
             | Action::DeleteField(_)
             | Action::DeleteNote(_)
             | Action::DeleteMark(_)
-            | Action::DeleteImage => ICON_TRASH,
+            | Action::DeleteImage
+            | Action::DeleteObject => ICON_TRASH,
+            Action::Copy => ICON_COPY,
+            Action::Paste => crate::page_tools::ICON_PASTE,
             Action::EditText => ICON_EDIT_TEXT,
             Action::AddText => ICON_ADD_TEXT,
             Action::SelectImage => ICON_SELECT_IMAGE,
@@ -465,6 +477,21 @@ pub(crate) fn item_sections(page: u16, (x, y): (f32, f32)) -> Vec<(&'static str,
             vec![("Comment", vec![Action::DeleteMark(c.index)])]
         };
     }
+    // Text added with pdit, and shapes, before the page's own text and pictures (D-089).
+    if pdit_core::page_ops::text_box_at(page, x, y).is_ok_and(|hit| hit.is_some()) {
+        return vec![(
+            "Text box",
+            vec![
+                Action::Copy,
+                Action::EditText,
+                Action::AddLinkToLine,
+                Action::DeleteObject,
+            ],
+        )];
+    }
+    if pdit_core::page_ops::shape_at(page, x, y).is_ok_and(|hit| hit.is_some()) {
+        return vec![("Shape", vec![Action::Copy, Action::DeleteObject])];
+    }
     if crate::editing::line_at(page, x, y).is_some() {
         return vec![("Text", vec![Action::EditText, Action::AddLinkToLine])];
     }
@@ -472,6 +499,7 @@ pub(crate) fn item_sections(page: u16, (x, y): (f32, f32)) -> Vec<(&'static str,
         return vec![(
             "Image",
             vec![
+                Action::Copy,
                 Action::SelectImage,
                 Action::RotateImage(false),
                 Action::RotateImage(true),
@@ -482,7 +510,11 @@ pub(crate) fn item_sections(page: u16, (x, y): (f32, f32)) -> Vec<(&'static str,
             ],
         )];
     }
-    vec![("Page", page_actions())]
+    let mut actions = page_actions();
+    if consume_context::<PageTools>().can_paste() {
+        actions.insert(0, Action::Paste);
+    }
+    vec![("Page", actions)]
 }
 
 /// The page's own actions (right-click on empty space, the rail's Page).
@@ -547,6 +579,15 @@ pub(crate) fn run(action: Action, page: u16, x: f32, y: f32) {
         Action::RemoveBackground => {
             tools.select_image(page, x, y);
             tools.remove_background_selection();
+        }
+        Action::Copy => {
+            tools.select_image(page, x, y);
+            tools.copy_selection();
+        }
+        Action::Paste => tools.paste(page, Some((x, y))),
+        Action::DeleteObject => {
+            tools.select_image(page, x, y);
+            tools.delete_image_selection();
         }
         Action::DeleteImage => {
             tools.select_image(page, x, y);

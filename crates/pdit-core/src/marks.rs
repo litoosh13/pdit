@@ -77,6 +77,27 @@ pub(crate) unsafe fn box_width(
     }
 }
 
+/// Gives `object` (a line of a text box) the box number `number`, for a pasted copy. The page's content must be
+/// written again.
+///
+/// # Safety
+/// `document` and `object` must be live handles, the object on a page of that document.
+pub(crate) unsafe fn set_box_number(
+    bindings: &dyn PdfiumLibraryBindings,
+    document: FPDF_DOCUMENT,
+    object: FPDF_PAGEOBJECT,
+    number: i32,
+) -> bool {
+    // SAFETY: as the caller promises.
+    unsafe {
+        find(bindings, object, TEXT_BOX).is_some_and(|mark| {
+            bindings.is_true(
+                bindings.FPDFPageObjMark_SetIntParam(document, object, mark, BOX_KEY, number),
+            )
+        })
+    }
+}
+
 /// The text box's text as typed (line breaks kept), in its first line's mark: hex of its UTF-8, as PDFium keeps
 /// mark strings as bytes.
 const SOURCE_KEY: &str = "src";

@@ -86,6 +86,15 @@ pub fn FrameBars() -> Element {
     let on_zoom = use_callback(move |p: f64| zoom.set(p as f32, None));
     let on_undo = use_callback(move |_: ()| tools.undo_last());
     let on_redo = use_callback(move |_: ()| tools.redo());
+    // Copy / Paste (D-089) run inside Dioxus, like Undo: they read the app's shared state.
+    let on_copy = use_callback(move |_: ()| tools.copy_selection());
+    let can_paste = use_callback(move |_: ()| tools.can_paste());
+    let on_paste = use_callback(move |_: ()| {
+        let page = tools
+            .image_selection()
+            .map_or_else(crate::bookmarks_ui::current_page, |s| s.page);
+        tools.paste(page, None);
+    });
     // Undo / Redo (P-050 #2): every tool changes the document through the engine, which keeps the history; its
     // state is read a few times a second. ⌘Z / ⇧⌘Z (Ctrl+Y) go a step, except while typing in a field.
     use_future(move || async move {
@@ -109,6 +118,16 @@ pub fn FrameBars() -> Element {
                             || t.is_content_editable()
                     });
                 let key = e.key().to_lowercase();
+                // Copy / Paste of a selected object (D-089); text selected in the page copies as the browser does.
+                if !typing && key == "c" && !text_selected() && on_copy.call(()) {
+                    e.prevent_default();
+                    return;
+                }
+                if !typing && key == "v" && can_paste.call(()) {
+                    e.prevent_default();
+                    on_paste.call(());
+                    return;
+                }
                 let redo = (key == "z" && e.shift_key()) || key == "y";
                 if typing || !(key == "z" || redo) {
                     return;
@@ -243,4 +262,11 @@ pub fn FrameBars() -> Element {
             },
         }
     }
+}
+
+/// Text is selected in the window (a copy then copies it, not a selected object).
+fn text_selected() -> bool {
+    web_sys::window()
+        .and_then(|w| w.get_selection().ok().flatten())
+        .is_some_and(|s| !s.is_collapsed())
 }

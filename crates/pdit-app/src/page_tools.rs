@@ -12,6 +12,8 @@ use wasm_bindgen::JsCast;
 const TOAST_CSS: Asset = asset!("/assets/css/toast.css");
 const ICON_BLANK: &str = include_str!("../assets/icons/devigner/DocumentNormal.svg");
 const ICON_COPY: &str = include_str!("../assets/icons/devigner/Copy.svg");
+/// Paste (D-089): Devigner Clipboard import, picked by the user.
+pub(crate) const ICON_PASTE: &str = include_str!("../assets/icons/devigner/ClipboardImport.svg");
 const ICON_IMPORT: &str = include_str!("../assets/icons/devigner/Import.svg");
 const ICON_ROTATE: &str = include_str!("../assets/icons/devigner/RotateLeft.svg");
 const ICON_TRASH: &str = include_str!("../assets/icons/devigner/TrashBinMinimalistic.svg");
@@ -50,6 +52,8 @@ const SIGNATURE_MAX_WIDTH_PT: f32 = 160.0;
 const EDGE_PT: f32 = 8.0;
 /// Text added in a table cell starts this far inside the cell (D-038).
 const CELL_INSET_PT: f32 = 4.0;
+/// Each paste on the page it was copied from lands this much further right and down (PDF points, D-089).
+const PASTE_STEP_PT: f32 = 12.0;
 /// How long the toast stays (proposed value, accepted with D-030).
 const TOAST_MS: i32 = 6000;
 
@@ -150,6 +154,8 @@ pub struct PageTools {
     table_before: Signal<Option<TableSelection>>,
     /// Whether Undo / Redo can go a step (P-050 #2: the engine's history, read by [`Self::sync_history`]).
     undoable: Signal<(bool, bool)>,
+    /// The copy (D-089): the page it came from, its bounds there, and how often it was pasted.
+    copied: Signal<Option<(u16, [f32; 4], u32)>>,
 }
 
 impl PageTools {
@@ -166,6 +172,7 @@ impl PageTools {
             table: Signal::new(None),
             table_before: Signal::new(None),
             undoable: Signal::new((false, false)),
+            copied: Signal::new(None),
         })
     }
 
@@ -807,6 +814,68 @@ impl PageTools {
                 self.show("Picture fits the page".to_owned(), ICON_FIT, Some(undo));
             }
             Err(error) => crate::log(&format!("pdit: could not fit the picture: {error}")),
+        }
+    }
+
+    /// Copy (D-089): the selected picture, shape or text box, for Paste. Returns whether something was selected.
+    pub fn copy_selection(mut self) -> bool {
+        let Some(sel) = self.image_selection.peek().clone() else {
+            return false;
+        };
+        use pdit_core::clip::Copied;
+        let what = match sel.kind {
+            Placed::Picture | Placed::Shape => Copied::Object(sel.object_index),
+            Placed::TextBox => Copied::TextBox(sel.object_index as i32),
+            // ponytail: annotations can't be moved between pages; copy them when someone asks.
+            Placed::Stamp | Placed::Drawing => {
+                let message = format!("{}s can't be copied yet", sel.kind.name());
+                self.show(message, ICON_COPY, None);
+                return true;
+            }
+        };
+        match pdit_core::clip::copy(sel.page, what) {
+            Ok(bounds) => {
+                self.copied.set(Some((sel.page, bounds, 0)));
+                self.show(format!("{} copied", sel.kind.name()), ICON_COPY, None);
+            }
+            Err(error) => crate::log(&format!("pdit: could not copy: {error}")),
+        }
+        true
+    }
+
+    /// Something was copied and can be pasted (D-089).
+    pub fn can_paste(&self) -> bool {
+        self.copied.peek().is_some()
+    }
+
+    /// Paste (D-089): the copy on `page`, centred on `at` (PDF points) when given; else a step right and down from
+    /// the last one on the page it was copied from, or where it was on another page. It is then selected, with Undo.
+    pub fn paste(mut self, page: u16, at: Option<(f32, f32)>) {
+        let Some((from, [l, b, r, t], times)) = *self.copied.peek() else {
+            return;
+        };
+        let (dx, dy) = match at {
+            Some((x, y)) => (x - (l + r) / 2.0, y - (b + t) / 2.0),
+            None if page == from => {
+                let step = PASTE_STEP_PT * (times + 1) as f32;
+                (step, -step)
+            }
+            None => (0.0, 0.0),
+        };
+        let mut placed = None;
+        let result = self.change(|| {
+            placed = Some(pdit_core::clip::paste(page, dx, dy)?);
+            Ok(())
+        });
+        match result {
+            Ok(undo) => {
+                self.copied.set(Some((from, [l, b, r, t], times + 1)));
+                if let Some([l, b, r, t]) = placed {
+                    self.select_image(page, (l + r) / 2.0, (b + t) / 2.0);
+                }
+                self.show("Pasted".to_owned(), ICON_PASTE, Some(undo));
+            }
+            Err(error) => crate::log(&format!("pdit: could not paste: {error}")),
         }
     }
 

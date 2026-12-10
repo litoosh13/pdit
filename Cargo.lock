@@ -2201,8 +2201,8 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "leafmind-fields"
-version = "0.9.3"
-source = "git+https://github.com/litoosh13/leafmind?tag=v0.9.3#3e905c8884c24ed41501f139e8c805bee5085848"
+version = "0.11.1"
+source = "git+https://github.com/litoosh13/leafmind?tag=v0.11.1#03c1fcb19883e894ee10ae70537803f63f81a5ee"
 dependencies = [
  "getrandom 0.4.3",
  "tract-onnx",

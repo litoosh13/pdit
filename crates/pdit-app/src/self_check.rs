@@ -87,6 +87,7 @@ pub async fn run(font_url: &str) {
     form_edit_session();
     menus_session(&font);
     placed_text_session(&font);
+    copy_paste_session(&font);
     find_session(&font);
     split_replace_session(&font);
     print_session();
@@ -903,6 +904,180 @@ fn doc_content_session() {
     pdit_core::close_document();
 }
 
+/// Copy and paste (D-089): a signature picture, a shape and a text box are pasted as objects pdit still recognises
+/// (a picture, a tagged shape, a text box with a number of its own), on the same page, on another page and into
+/// another document; the picture keeps its transparency; Undo takes a paste back; it all survives saving.
+fn copy_paste_session(font: &[u8]) {
+    use pdit_core::clip::{self, Copied};
+    use pdit_core::page_ops as pages;
+    let check = |name: &str, ok: bool, detail: String| {
+        log(&format!(
+            "pdit self-check {}: copy paste: {name}: {detail}",
+            if ok { "PASS" } else { "FAIL" }
+        ))
+    };
+    let Some(png) = crate::signature_ui::sample_png() else {
+        return check("sample signature", false, String::new());
+    };
+    if pdit_core::open_document(pages::blank_document()).is_err() {
+        return check("open", false, String::new());
+    }
+    let fonts = pdit_core::Fonts::noto(font);
+    let setup = pages::add_image(0, png, 100.0, 700.0, 120.0)
+        .and_then(|()| {
+            pages::add_shape(
+                0,
+                pdit_core::ShapeKind::Rectangle,
+                300.0,
+                600.0,
+                400.0,
+                650.0,
+                [211, 58, 44],
+                2.0,
+                Some([255, 225, 77]),
+            )
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            pdit_core::preview_add(0, 72.0, 400.0, "Copied box", None, &fonts)
+                .map_err(|e| e.to_string())
+        });
+    pdit_core::keep_edit();
+    let blank = pages::insert_blank_page(0);
+    let picture = pages::image_at(0, 110.0, 690.0).ok().flatten();
+    let images = |page: u16| {
+        (0..800)
+            .step_by(4)
+            .filter_map(|y| {
+                pages::image_at(page, 110.0, y as f32)
+                    .ok()
+                    .flatten()
+                    .map(|h| h.object_index)
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
+    let copied = picture.map(|p| clip::copy(0, Copied::Object(p.object_index)));
+    pdit_core::history::new_step();
+    let pasted = clip::paste(0, 0.0, -200.0);
+    check(
+        "a signature pastes as a second picture, moved",
+        setup.is_ok()
+            && blank.is_ok()
+            && matches!(copied, Some(Ok(_)))
+            && pasted.as_ref().is_ok_and(|b| b[3] < 520.0 && b[3] > 480.0)
+            && images(0) == 2,
+        format!("{setup:?} {copied:?} → {pasted:?}, {} pictures", images(0)),
+    );
+    let clear = pasted
+        .as_ref()
+        .ok()
+        .and_then(|b| pages::image_at(0, b[0] + 2.0, b[3] - 2.0).ok().flatten())
+        .map(|h| pdit_core::page_ops::remove_image_background(0, h.object_index));
+    check(
+        "the pasted signature is a picture pdit can edit",
+        matches!(clear, Some(Ok(()))),
+        format!("{clear:?}"),
+    );
+    let undone = pdit_core::history::undo().map(|_| images(0));
+    check(
+        "Undo takes the paste back",
+        matches!(undone, Ok(1)),
+        format!("{undone:?}"),
+    );
+    let shape = pages::shape_at(0, 300.0, 625.0).ok().flatten();
+    let copied = shape.map(|s| clip::copy(0, Copied::Object(s.object_index)));
+    pdit_core::history::new_step();
+    let pasted = clip::paste(1, 0.0, 0.0);
+    let there = pages::shape_at(1, 300.0, 625.0).ok().flatten();
+    check(
+        "a shape pastes onto another page and stays a shape",
+        matches!(copied, Some(Ok(_))) && pasted.is_ok() && there.is_some() && clip::has_copy(),
+        format!("{copied:?} → {pasted:?}, {there:?}"),
+    );
+    // A paste lands on top of what is there, also after saving (PDFium draws content streams in order).
+    pdit_core::history::new_step();
+    let over = clip::paste(1, 10.0, -10.0);
+    let top = pdit_core::save_document()
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| pdit_core::open_document(bytes).map_err(|e| e.to_string()))
+        .map(|_| {
+            pages::shape_at(1, 350.0, 620.0)
+                .ok()
+                .flatten()
+                .map(|s| s.bounds[0].round())
+        });
+    check(
+        "a paste is drawn on top, also after saving",
+        over.is_ok() && matches!(top, Ok(Some(left)) if (left - 309.0).abs() <= 2.0),
+        format!("{over:?}; top shape's left edge {top:?}"),
+    );
+    let colors = there.map(|s| pages::shape_colors(1, s.object_index));
+    check(
+        "the pasted shape keeps its colours",
+        colors.as_ref().is_some_and(|c| {
+            c.as_ref()
+                .is_ok_and(|c| format!("{c:?}").contains("211") && format!("{c:?}").contains("225"))
+        }),
+        format!("{colors:?}"),
+    );
+    let number = |page: u16, x: f32, y: f32| {
+        pages::text_box_at(page, x, y)
+            .ok()
+            .flatten()
+            .map(|h| h.object_index)
+    };
+    let original = number(0, 80.0, 397.0);
+    let copied = original.map(|n| clip::copy(0, Copied::TextBox(n as i32)));
+    pdit_core::history::new_step();
+    let pasted = clip::paste(0, 0.0, -100.0);
+    let words = pdit_core::annotations::words(0)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| w.text == "Copied")
+        .count();
+    let (first, second) = (number(0, 80.0, 397.0), number(0, 80.0, 297.0));
+    check(
+        "a text box pastes as a box of its own",
+        matches!(copied, Some(Ok(_)))
+            && pasted.is_ok()
+            && words == 2
+            && first.is_some()
+            && second.is_some()
+            && first != second,
+        format!("{copied:?} → {pasted:?}; {words} copies; boxes {first:?} {second:?}"),
+    );
+    let moved = second.map(|n| pages::move_text_box(0, n, 0.0, -50.0));
+    check(
+        "the pasted box moves alone",
+        matches!(moved, Some(Ok(_)))
+            && number(0, 80.0, 397.0) == first
+            && number(0, 80.0, 247.0) == second,
+        format!("{moved:?}"),
+    );
+    let reopened = pdit_core::save_document()
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| pdit_core::open_document(bytes).map_err(|e| e.to_string()));
+    check(
+        "all of it survives saving",
+        reopened.is_ok()
+            && images(0) == 1
+            && pages::shape_at(1, 300.0, 625.0).ok().flatten().is_some()
+            && number(0, 80.0, 397.0).is_some()
+            && number(0, 80.0, 247.0).is_some(),
+        format!("{reopened:?}"),
+    );
+    // The copy (the text box) goes into another document.
+    let other = pdit_core::open_document(pages::blank_document());
+    let pasted = clip::paste(0, 0.0, 0.0);
+    check(
+        "a copy pastes into another document",
+        other.is_ok() && pasted.is_ok() && number(0, 80.0, 397.0) == Some(1),
+        format!("{pasted:?}, box {:?}", number(0, 80.0, 397.0)),
+    );
+    pdit_core::close_document();
+}
+
 /// Links (D-043): address checks, written-out addresses found by PDFium, a web
 /// link on chosen words, edit / refuse / delete, auto-linking, save + reopen.
 /// Text added with pdit is a text box (D-081): its lines are found, moved, resized and deleted together; an edit
@@ -1262,7 +1437,8 @@ fn menus_session(font: &[u8]) {
         "Page: 6"
     };
     let cases = [
-        ("text line", centre(visit), "Text: 2"),
+        // Text added with pdit is a text box (D-089: Copy, Edit text, Add link…, Delete).
+        ("text box", centre(visit), "Text box: 4"),
         ("link", centre(today), "Link: 3"),
         ("note", (405.0, 495.0), "Note: 2"),
         ("form field", (150.0, 310.0), "Form field: 2"),

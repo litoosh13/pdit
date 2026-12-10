@@ -19,6 +19,9 @@ pub mod analysis;
 pub mod annotations;
 #[cfg(target_arch = "wasm32")]
 pub mod bookmarks;
+/// Copy and paste of added objects (D-089).
+#[cfg(target_arch = "wasm32")]
+pub mod clip;
 #[cfg(target_arch = "wasm32")]
 pub mod doc_content;
 #[cfg(target_arch = "wasm32")]

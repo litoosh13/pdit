@@ -4,8 +4,8 @@
 # are not in it: the online version downloads them only when the user asks (assets/ai-fill/ai-fill.js).
 set -eu
 
-TAG=v0.9.3
-SHA256=3d4543edbaa7794e66ecc8f59d91b9aa7757ad2f8e58bd6944af261227c158fa
+TAG=v0.11.1
+SHA256=412a72393fdae85271c2d4a2001b16b3dfabfeda9fe5b0e7a475516f76778aa1
 URL="https://github.com/litoosh13/leafmind/releases/download/$TAG/leafmind-fill-wasm-$TAG.zip"
 DEST=crates/pdit-app/assets/ai-fill/leafmind-fill
 

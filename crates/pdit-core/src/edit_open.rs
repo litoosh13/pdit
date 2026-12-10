@@ -1506,7 +1506,7 @@ pub fn rewrap_text_box(
 }
 
 /// One more than the highest text box number on the page.
-unsafe fn next_text_box(bindings: &dyn PdfiumLibraryBindings, page: FPDF_PAGE) -> i32 {
+pub(crate) unsafe fn next_text_box(bindings: &dyn PdfiumLibraryBindings, page: FPDF_PAGE) -> i32 {
     // SAFETY: the caller's page handle is open; its objects are only read.
     unsafe {
         (0..bindings.FPDFPage_CountObjects(page))
