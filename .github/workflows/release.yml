@@ -113,7 +113,8 @@ jobs:
       matrix:
         include:
           - os: macos-15
-            args: --target universal-apple-darwin
+            # --verbose shows bundle_dmg.sh's own output (hdiutil's error) when the .dmg step fails.
+            args: --target universal-apple-darwin --verbose
             targets: aarch64-apple-darwin x86_64-apple-darwin
           - os: windows-latest
             args: ""
@@ -193,6 +194,9 @@ jobs:
           projectPath: desktop
           tauriScript: cargo tauri
           args: ${{ matrix.args }}
+          # hdiutil on GitHub's macOS runners sometimes fails ("Resource busy"); a retry only re-bundles (cargo is
+          # incremental by then).
+          retryAttempts: 2
           tagName: ${{ env.TAG }}
           releaseName: pdit ${{ env.TAG }}
           releaseCommitish: ${{ github.sha }}
